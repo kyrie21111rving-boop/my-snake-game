@@ -10,13 +10,16 @@
   }
 
   body {
-    background: black;
+    background: #0a0a0a;
     display: flex;
     align-items: center;
     justify-content: center;
   }
+
   canvas {
-    border: 1px solid white;
+    border: 2px solid #333;
+    border-radius: 4px;
+    box-shadow: 0 0 20px rgba(74, 222, 128, 0.15);
   }
   </style>
 </head>
@@ -26,23 +29,19 @@
 var canvas = document.getElementById('game');
 var context = canvas.getContext('2d');
 
-// the canvas width & height, snake x & y, and the apple x & y, all need to be a multiples of the grid size in order for collision detection to work
-// (e.g. 16 * 25 = 400)
 var grid = 16;
 var count = 0;
+var score = 0;
+var WIN_SCORE = 500;
+var gameState = 'playing';
+var bombs = [];
 
 var snake = {
   x: 160,
   y: 160,
-
-  // snake velocity. moves one grid length every frame in either the x or y direction
   dx: grid,
   dy: 0,
-
-  // keep track of all grids the snake body occupies
   cells: [],
-
-  // length of the snake. grows when eating an apple
   maxCells: 4
 };
 var apple = {
@@ -50,121 +49,355 @@ var apple = {
   y: 320
 };
 
-// get random whole numbers in a specific range
-// @see https://stackoverflow.com/a/1527820/2124254
 function getRandomInt(min, max) {
   return Math.floor(Math.random() * (max - min)) + min;
 }
 
-// game loop
+function isOccupied(x, y) {
+  if (x === snake.x && y === snake.y) return true;
+  for (var i = 0; i < snake.cells.length; i++) {
+    if (x === snake.cells[i].x && y === snake.cells[i].y) return true;
+  }
+  for (var i = 0; i < bombs.length; i++) {
+    if (x === bombs[i].x && y === bombs[i].y) return true;
+  }
+  return false;
+}
+
+function spawnBomb() {
+  var pos;
+  var attempts = 0;
+  do {
+    pos = {
+      x: getRandomInt(0, 25) * grid,
+      y: getRandomInt(0, 25) * grid
+    };
+    attempts++;
+  } while ((isOccupied(pos.x, pos.y) || (pos.x === apple.x && pos.y === apple.y)) && attempts < 500);
+  bombs.push(pos);
+}
+
+function drawRoundedRect(x, y, w, h, r) {
+  context.beginPath();
+  context.moveTo(x + r, y);
+  context.lineTo(x + w - r, y);
+  context.quadraticCurveTo(x + w, y, x + w, y + r);
+  context.lineTo(x + w, y + h - r);
+  context.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  context.lineTo(x + r, y + h);
+  context.quadraticCurveTo(x, y + h, x, y + h - r);
+  context.lineTo(x, y + r);
+  context.quadraticCurveTo(x, y, x + r, y);
+  context.closePath();
+  context.fill();
+}
+
+function drawApple() {
+  var cx = apple.x + grid / 2;
+  var cy = apple.y + grid / 2;
+  var r = grid / 2 - 1;
+
+  var grad = context.createRadialGradient(cx - 2, cy - 2, 2, cx, cy, r);
+  grad.addColorStop(0, '#ff6b6b');
+  grad.addColorStop(0.6, '#ee2222');
+  grad.addColorStop(1, '#991111');
+
+  context.fillStyle = grad;
+  context.beginPath();
+  context.arc(cx, cy, r, 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = '#4ade80';
+  context.fillRect(cx - 1, apple.y + 1, 2, 3);
+}
+
+function drawBomb(bomb) {
+  var cx = bomb.x + grid / 2;
+  var cy = bomb.y + grid / 2;
+  var outerR = grid / 2 - 1;
+  var innerR = 3;
+
+  var grad = context.createRadialGradient(cx - 1, cy - 2, 1, cx, cy, outerR);
+  grad.addColorStop(0, '#555');
+  grad.addColorStop(0.7, '#1a1a1a');
+  grad.addColorStop(1, '#000');
+
+  context.fillStyle = grad;
+  context.beginPath();
+  context.arc(cx, cy, outerR, 0, Math.PI * 2);
+  context.fill();
+
+  var spikes = 8;
+  for (var i = 0; i < spikes; i++) {
+    var angle = (i / spikes) * Math.PI * 2 - Math.PI / 2;
+    context.fillStyle = i % 2 === 0 ? '#ff4444' : '#cc2222';
+    context.beginPath();
+    context.arc(cx, cy - outerR + 3, 2.5, 0, Math.PI * 2);
+    context.fill();
+
+    context.save();
+    context.translate(cx, cy);
+    context.rotate(angle);
+    context.fillStyle = i % 2 === 0 ? '#ff4444' : '#ff2222';
+    context.beginPath();
+    context.moveTo(0, -outerR);
+    context.lineTo(-2, -innerR - 2);
+    context.lineTo(2, -innerR - 2);
+    context.closePath();
+    context.fill();
+    context.restore();
+  }
+
+  context.fillStyle = '#ffaa00';
+  context.beginPath();
+  context.arc(cx, cy, 3, 0, Math.PI * 2);
+  context.fill();
+}
+
+function drawBombs() {
+  for (var i = 0; i < bombs.length; i++) {
+    drawBomb(bombs[i]);
+  }
+}
+
+function drawSnake() {
+  snake.cells.forEach(function(cell, index) {
+    var p = index / Math.max(snake.cells.length - 1, 1);
+
+    if (index === 0) {
+      context.fillStyle = '#22c55e';
+      context.fillRect(cell.x, cell.y, grid - 1, grid - 1);
+
+      context.fillStyle = '#fff';
+      context.beginPath();
+
+      if (snake.dx > 0) {
+        context.arc(cell.x + grid - 4, cell.y + 4, 2.5, 0, Math.PI * 2);
+        context.arc(cell.x + grid - 4, cell.y + grid - 4, 2.5, 0, Math.PI * 2);
+      } else if (snake.dx < 0) {
+        context.arc(cell.x + 4, cell.y + 4, 2.5, 0, Math.PI * 2);
+        context.arc(cell.x + 4, cell.y + grid - 4, 2.5, 0, Math.PI * 2);
+      } else if (snake.dy < 0) {
+        context.arc(cell.x + 4, cell.y + 4, 2.5, 0, Math.PI * 2);
+        context.arc(cell.x + grid - 4, cell.y + 4, 2.5, 0, Math.PI * 2);
+      } else {
+        context.arc(cell.x + 4, cell.y + grid - 4, 2.5, 0, Math.PI * 2);
+        context.arc(cell.x + grid - 4, cell.y + grid - 4, 2.5, 0, Math.PI * 2);
+      }
+      context.fill();
+
+      context.fillStyle = '#111';
+      context.beginPath();
+      if (snake.dx > 0) {
+        context.arc(cell.x + grid - 4, cell.y + 4, 1.3, 0, Math.PI * 2);
+        context.arc(cell.x + grid - 4, cell.y + grid - 4, 1.3, 0, Math.PI * 2);
+      } else if (snake.dx < 0) {
+        context.arc(cell.x + 4, cell.y + 4, 1.3, 0, Math.PI * 2);
+        context.arc(cell.x + 4, cell.y + grid - 4, 1.3, 0, Math.PI * 2);
+      } else if (snake.dy < 0) {
+        context.arc(cell.x + 4, cell.y + 4, 1.3, 0, Math.PI * 2);
+        context.arc(cell.x + grid - 4, cell.y + 4, 1.3, 0, Math.PI * 2);
+      } else {
+        context.arc(cell.x + 4, cell.y + grid - 4, 1.3, 0, Math.PI * 2);
+        context.arc(cell.x + grid - 4, cell.y + grid - 4, 1.3, 0, Math.PI * 2);
+      }
+      context.fill();
+
+    } else {
+      var r = Math.floor(50 + (1 - p) * 180);
+      var g = Math.floor(180 + (1 - p) * 50);
+      var b = Math.floor(30 + (1 - p) * 110);
+      context.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
+      context.fillRect(cell.x, cell.y, grid - 1, grid - 1);
+    }
+  });
+}
+
+function drawScore() {
+  context.fillStyle = 'rgba(0, 0, 0, 0.6)';
+  drawRoundedRect(6, 6, 130, 40, 6);
+
+  context.fillStyle = '#4ade80';
+  context.font = 'bold 11px monospace';
+  context.textAlign = 'left';
+  context.fillText('计分板', 16, 20);
+
+  context.fillStyle = '#fff';
+  context.font = 'bold 13px monospace';
+  context.fillText(score + ' / ' + WIN_SCORE, 16, 36);
+}
+
+function drawOverlay(title, subtitle, color) {
+  context.fillStyle = 'rgba(0, 0, 0, 0.75)';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+
+  context.fillStyle = color;
+  context.font = 'bold 36px monospace';
+  context.textAlign = 'center';
+  context.fillText(title, canvas.width / 2, canvas.height / 2 - 10);
+
+  context.fillStyle = '#ccc';
+  context.font = '14px monospace';
+  context.fillText(subtitle, canvas.width / 2, canvas.height / 2 + 25);
+}
+
+function resetGame() {
+  snake.x = 160;
+  snake.y = 160;
+  snake.cells = [];
+  snake.maxCells = 4;
+  snake.dx = grid;
+  snake.dy = 0;
+  score = 0;
+  gameState = 'playing';
+  bombs = [];
+
+  apple.x = getRandomInt(0, 25) * grid;
+  apple.y = getRandomInt(0, 25) * grid;
+
+  for (var i = 0; i < 2; i++) {
+    spawnBomb();
+  }
+}
+
 function loop() {
   requestAnimationFrame(loop);
 
-  // slow game loop to 15 fps instead of 60 (60/15 = 4)
   if (++count < 4) {
     return;
   }
 
   count = 0;
-  context.clearRect(0,0,canvas.width,canvas.height);
+  context.clearRect(0, 0, canvas.width, canvas.height);
 
-  // move snake by it's velocity
-  snake.x += snake.dx;
-  snake.y += snake.dy;
+  if (gameState === 'playing') {
+    snake.x += snake.dx;
+    snake.y += snake.dy;
 
-  // wrap snake position horizontally on edge of screen
-  if (snake.x < 0) {
-    snake.x = canvas.width - grid;
-  }
-  else if (snake.x >= canvas.width) {
-    snake.x = 0;
-  }
-
-  // wrap snake position vertically on edge of screen
-  if (snake.y < 0) {
-    snake.y = canvas.height - grid;
-  }
-  else if (snake.y >= canvas.height) {
-    snake.y = 0;
-  }
-
-  // keep track of where snake has been. front of the array is always the head
-  snake.cells.unshift({x: snake.x, y: snake.y});
-
-  // remove cells as we move away from them
-  if (snake.cells.length > snake.maxCells) {
-    snake.cells.pop();
-  }
-
-  // draw apple
-  context.fillStyle = 'red';
-  context.fillRect(apple.x, apple.y, grid-1, grid-1);
-
-  // draw snake one cell at a time
-  context.fillStyle = 'green';
-  snake.cells.forEach(function(cell, index) {
-
-    // drawing 1 px smaller than the grid creates a grid effect in the snake body so you can see how long it is
-    context.fillRect(cell.x, cell.y, grid-1, grid-1);
-
-    // snake ate apple
-    if (cell.x === apple.x && cell.y === apple.y) {
-      snake.maxCells++;
-
-      // canvas is 400x400 which is 25x25 grids
-      apple.x = getRandomInt(0, 25) * grid;
-      apple.y = getRandomInt(0, 25) * grid;
+    if (snake.x < 0) {
+      snake.x = canvas.width - grid;
+    }
+    else if (snake.x >= canvas.width) {
+      snake.x = 0;
     }
 
-    // check collision with all cells after this one (modified bubble sort)
-    for (var i = index + 1; i < snake.cells.length; i++) {
+    if (snake.y < 0) {
+      snake.y = canvas.height - grid;
+    }
+    else if (snake.y >= canvas.height) {
+      snake.y = 0;
+    }
 
-      // snake occupies same space as a body part. reset game
-      if (cell.x === snake.cells[i].x && cell.y === snake.cells[i].y) {
-        snake.x = 160;
-        snake.y = 160;
-        snake.cells = [];
-        snake.maxCells = 4;
-        snake.dx = grid;
-        snake.dy = 0;
+    var dirs = [
+      {dx: grid, dy: 0},
+      {dx: -grid, dy: 0},
+      {dx: 0, dy: grid},
+      {dx: 0, dy: -grid}
+    ];
+    for (var i = 0; i < bombs.length; i++) {
+      var dir = dirs[getRandomInt(0, 4)];
+      bombs[i].dx = dir.dx;
+      bombs[i].dy = dir.dy;
+      bombs[i].x += bombs[i].dx;
+      bombs[i].y += bombs[i].dy;
 
-        apple.x = getRandomInt(0, 25) * grid;
-        apple.y = getRandomInt(0, 25) * grid;
+      if (bombs[i].x < 0) {
+        bombs[i].x = canvas.width - grid;
+      } else if (bombs[i].x >= canvas.width) {
+        bombs[i].x = 0;
+      }
+
+      if (bombs[i].y < 0) {
+        bombs[i].y = canvas.height - grid;
+      } else if (bombs[i].y >= canvas.height) {
+        bombs[i].y = 0;
       }
     }
-  });
+
+    for (var i = 0; i < bombs.length; i++) {
+      if (snake.x === bombs[i].x && snake.y === bombs[i].y) {
+        gameState = 'dead';
+      }
+    }
+
+    if (gameState === 'playing') {
+      snake.cells.unshift({x: snake.x, y: snake.y});
+
+      if (snake.cells.length > snake.maxCells) {
+        snake.cells.pop();
+      }
+
+      snake.cells.forEach(function(cell, index) {
+        if (gameState !== 'playing') return;
+
+        if (cell.x === apple.x && cell.y === apple.y) {
+          snake.maxCells++;
+          score += 10;
+
+          if (score >= WIN_SCORE) {
+            gameState = 'won';
+            return;
+          }
+
+          if (score > 0 && score % 50 === 0) {
+            spawnBomb();
+          }
+
+          do {
+            apple.x = getRandomInt(0, 25) * grid;
+            apple.y = getRandomInt(0, 25) * grid;
+          } while (isOccupied(apple.x, apple.y));
+        }
+
+        for (var i = index + 1; i < snake.cells.length; i++) {
+          if (cell.x === snake.cells[i].x && cell.y === snake.cells[i].y) {
+            gameState = 'dead';
+            return;
+          }
+        }
+      });
+    }
+  }
+
+  drawBombs();
+  drawApple();
+  drawSnake();
+  drawScore();
+
+  if (gameState === 'won') {
+    drawOverlay('胜利!', '你吃掉了所有水果！按 Enter 重新开始', '#4ade80');
+  } else if (gameState === 'dead') {
+    drawOverlay('阵亡!', '按 Enter 重新开始', '#ef4444');
+  }
 }
 
-// listen to keyboard events to move the snake
 document.addEventListener('keydown', function(e) {
-  // prevent snake from backtracking on itself by checking that it's
-  // not already moving on the same axis (pressing left while moving
-  // left won't do anything, and pressing right while moving left
-  // shouldn't let you collide with your own body)
+  if (gameState === 'won' || gameState === 'dead') {
+    if (e.which === 13 || e.which === 82) {
+      resetGame();
+    }
+    return;
+  }
 
-  // left arrow key
   if (e.which === 37 && snake.dx === 0) {
     snake.dx = -grid;
     snake.dy = 0;
   }
-  // up arrow key
   else if (e.which === 38 && snake.dy === 0) {
     snake.dy = -grid;
     snake.dx = 0;
   }
-  // right arrow key
   else if (e.which === 39 && snake.dx === 0) {
     snake.dx = grid;
     snake.dy = 0;
   }
-  // down arrow key
   else if (e.which === 40 && snake.dy === 0) {
     snake.dy = grid;
     snake.dx = 0;
   }
 });
 
-// start the game
+resetGame();
 requestAnimationFrame(loop);
 </script>
 </body>
